@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StudyDesk AI</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  input, textarea, button { font: inherit; padding: .5rem; width: 100%; box-sizing: border-box; margin: .25rem 0; }
+  pre { white-space: pre-wrap; background: #f3f3f3; color: #111; padding: 1rem; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>StudyDesk AI</h1>
+<p>Ask a science question, or request a quiz or a study plan.</p>
+<input id="key" type="password" placeholder="API key (only if the server needs one)">
+<textarea id="message" rows="3" placeholder="Make a 3 question quiz about cells"></textarea>
+<button id="send">Send</button>
+<pre id="out">Ready.</pre>
+<script>
+const out = document.getElementById("out");
+const button = document.getElementById("send");
+
+function format(r) {
+  let text = r.message + "\n";
+  (r.quiz?.questions || []).forEach((q, i) => {
+    text += `\n${i + 1}. ${q.question}\n` +
+      q.options.map((o, n) => `   ${"ABCD"[n]}) ${o}`).join("\n") +
+      `\n   Answer: ${"ABCD"[q.correct_index]}\n`;
+  });
+  (r.plan?.days || []).forEach(d => {
+    text += `\nDay ${d.day}: ${d.goal}\n - ${d.tasks.join("\n - ")}\n`;
+  });
+  r.sources.forEach(s => { text += `\n[${s.id}] ${s.text}\n`; });
+  return text;
+}
+
+button.onclick = async () => {
+  button.disabled = true;
+  out.textContent = "Working...";
+  try {
+    const response = await fetch("/agent", {
+      method: "POST",
+      headers: {"Content-Type": "application/json",
+                "X-API-Key": document.getElementById("key").value},
+      body: JSON.stringify({message: document.getElementById("message").value})
+    });
+    const data = await response.json();
+    // textContent never runs HTML from the model.
+    out.textContent = response.ok ? format(data)
+      : (typeof data.detail === "string" ? data.detail : "Please check your message.");
+  } catch (error) {
+    out.textContent = "Could not reach the server.";
+  } finally {
+    button.disabled = false;
+  }
+};
+</script>
+</body>
+</html>
