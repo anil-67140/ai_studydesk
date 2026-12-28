@@ -1,105 +1,125 @@
 # StudyDesk AI
 
-A study assistant that answers science questions with sources, makes quizzes and
-builds study plans.
+[![CI](https://github.com/anil-67140/ai_studydesk/actions/workflows/ci.yml/badge.svg)](https://github.com/anil-67140/ai_studydesk/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 
-## Architecture
+A study assistant that answers science questions with sources, makes multiple choice quizzes and builds day-by-day study plans.
 
-    Browser / API / MCP client
-        -> FastAPI (API key, rate limit, injection filter, cache)
-        -> LangGraph: planner -> researcher -> tutor | quiz | plan -> checker
-        -> hybrid search (Qdrant vectors + BM25, rank fusion, optional rerank)
-        -> Gemini, with Groq as backup
-        -> Langfuse traces (optional)
+## Features
 
-## Skills shown
+- **Multi-agent workflow (LangGraph):** planner, researcher, specialist and checker
+- **Checked output:** code rules and a model review; one retry, and failed drafts are never returned or saved
+- **Hybrid search:** Qdrant vectors and BM25, merged with rank fusion, with optional LLM reranking
+- **Function calling:** the planner picks one of three tools with validated arguments
+- **Model fallback:** Gemini for chat, with Groq as an optional backup
+- **API protections:** API key, rate limit, input filter and response cache
+- **Interfaces:** web page, REST API with streaming, and an MCP server
+- **Engineering:** 35 tests that need no API key, CI, Docker, Render blueprint and optional Langfuse tracing
 
-| Area | Where |
+## Documentation
+
+| Page | What it covers |
 |---|---|
-| Prompting and structured output | `app/rag.py`, `app/agents.py` |
-| RAG, hybrid search, reranking | `app/retrieval.py`, `app/rag.py` |
-| Multi-agent workflow | `app/agents.py` |
-| Function calling and MCP | `app/llm.py`, `mcp_server.py` |
-| Backend, APIs, streaming | `app/main.py` |
-| Evaluation and observability | `scripts/evaluate.py`, `app/tracing.py`, `/metrics` |
-| Deployment and optimization | `Dockerfile`, CI, `render.yaml`, cache |
-| Security and reliability | `app/guard.py`, `app/reliability.py` |
+| [Architecture](docs/architecture.md) | Components and how they connect |
+| [Agent flow](docs/agent-flow.md) | Planner, researcher, specialist and checker |
+| [Retrieval pipeline](docs/retrieval-pipeline.md) | Ingestion and hybrid search |
+| [Question flow](docs/question-flow.md) | What happens in an `/ask` request |
+| [Security and reliability](docs/security-and-reliability.md) | Request checks and model fallback |
+| [Deployment](docs/deployment.md) | Docker and Render |
 
-## 1. Setup (Python 3.11 or newer)
+## Tech stack
 
-    python -m venv .venv
-    source .venv/bin/activate            # Windows: .venv\Scripts\activate
-    pip install -r requirements-dev.txt
-    cp .env.example .env                 # Windows: copy .env.example .env
+| Area | Tools |
+|---|---|
+| API | FastAPI, Pydantic |
+| Agents | LangGraph |
+| Models | Gemini (chat and embeddings), Groq (backup chat) |
+| Retrieval | Qdrant, rank-bm25 |
+| Tooling | pytest, GitHub Actions, Docker, Langfuse |
 
-Get a free key at https://aistudio.google.com/apikey and put it in `.env`.
+## Quick start
 
-## 2. Test and run
+Requires Python 3.11 or newer and a free [Gemini API key](https://aistudio.google.com/apikey).
 
-    pytest                                  # no key or internet needed
-    python -m scripts.ingest --limit 80     # download SciQ and embed it
-    uvicorn app.main:create_app --factory   # open http://127.0.0.1:8000
+```bash
+git clone https://github.com/anil-67140/ai_studydesk.git
+cd ai_studydesk
+python -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+cp .env.example .env                 # Windows: copy .env.example .env
+```
 
-API docs are at `/docs`. Endpoints: `/ask`, `/agent`, `/agent/stream`, `/plans`,
-`/metrics`, `/health`.
+Put `GEMINI_API_KEY` in `.env`, then:
 
-## 3. Evaluate
+```bash
+python -m scripts.ingest --limit 80       # download SciQ and embed it
+uvicorn app.main:create_app --factory     # open http://127.0.0.1:8000
+```
 
-    python -m scripts.evaluate --cases 30
-    python -m scripts.evaluate --cases 15 --rerank --answers 5
+## API
 
-Results are saved in `eval_report.json`. Fill in your own numbers:
-
-| Search method | hit@4 | MRR |
+| Method | Path | Purpose |
 |---|---|---|
-| Keyword | | |
-| Vector | | |
-| Hybrid | | |
-| Hybrid + rerank | | |
+| POST | `/ask` | Cited answer to a question |
+| POST | `/agent` | Answer, quiz or study plan |
+| POST | `/agent/stream` | Same, with progress events |
+| GET | `/plans` | Saved study plans |
+| GET | `/metrics` | Request counters |
+| GET | `/health` | Status and passage count |
 
-SciQ questions were written from their passages, so scores are optimistic.
+Interactive docs are at `/docs`. When `APP_API_KEY` is set, send it in the `X-API-Key` header (not needed for `/health`).
 
-## 4. MCP server
+## Testing and evaluation
 
-Add this to your MCP client's configuration, using full paths
-(on Windows the Python is `.venv\\Scripts\\python.exe`):
+```bash
+pytest                                                      # no key or internet needed
+python -m scripts.evaluate --cases 30                       # hit@4 and MRR
+python -m scripts.evaluate --cases 15 --rerank --answers 5  # adds reranking and answer checks
+```
 
-    {"mcpServers": {"studydesk": {
-      "command": "/full/path/studydesk/.venv/bin/python",
-      "args": ["/full/path/studydesk/mcp_server.py"]}}}
+Results are saved in `eval_report.json`. SciQ questions were written from their passages, so scores are optimistic. Stop the API first if you use local storage.
 
-Local Qdrant storage allows one process at a time. Stop the API first, or set
-`QDRANT_URL` so both can connect.
+## MCP server
 
-## 5. Docker
+Tools: `search_material`, `save_study_plan`, `list_study_plans`. Add this to your MCP client, using full paths (on Windows the Python is `.venv\\Scripts\\python.exe`):
 
-    docker compose up -d qdrant
-    # set QDRANT_URL=http://localhost:6333 in .env, then ingest
-    python -m scripts.ingest --limit 80
-    docker compose up --build api
+```json
+{"mcpServers": {"studydesk": {
+  "command": "/full/path/ai_studydesk/.venv/bin/python",
+  "args": ["/full/path/ai_studydesk/mcp_server.py"]}}}
+```
 
-## 6. Deploy on Render (free)
+Local Qdrant storage allows one process at a time. Stop the API first, or set `QDRANT_URL` so both can connect.
 
-1. Create a free cluster at https://cloud.qdrant.io
-2. Put its URL and key in your local `.env`, then run ingestion once.
-3. Push this folder to GitHub as its own repository.
-4. In Render choose New, then Blueprint, and select the repository.
-5. Enter the secret values. Render generates `APP_API_KEY`; copy it from the
-   Environment tab to use the site.
+## Project structure
 
-The free service sleeps when idle, so the first request is slow. An idle free
-Qdrant cluster is suspended. Saved study plans are lost when Render restarts.
+```
+app/
+  main.py          API
+  agents.py        LangGraph workflow
+  rag.py           cited answering
+  retrieval.py     hybrid search
+  llm.py           Gemini and Groq clients
+  reliability.py   fallback, cache, rate limit, metrics
+  guard.py         input filter
+  tools.py         study plan storage
+  static/          web page
+scripts/           ingestion and evaluation
+tests/             test suite
+mcp_server.py      MCP tools
+docs/              diagrams
+```
 
-## Known limits
+## Limitations
 
-- The injection filter catches only obvious attacks.
-- The checker is a model too and can be wrong.
-- One shared API key: there are no user accounts, and all users see all saved plans.
-- Cache, rate limit and metrics are in memory, for a single server.
-- Behind a hosting proxy, visitors may share one rate limit.
-- Do not send private data: free tier providers may use it.
+- The injection filter catches only obvious attacks
+- The checker is a model too and can be wrong
+- One shared API key: no user accounts, and all users see all saved plans
+- Cache, rate limit and metrics are in memory, for a single server
+- Behind a hosting proxy, visitors may share one rate limit
+- Do not send private data: free tier providers may use it
 
 ## Data
 
-[SciQ](https://huggingface.co/datasets/allenai/sciq) by Welbl et al. (2017),
-CC BY-NC 3.0 (non-commercial use only).
+[SciQ](https://huggingface.co/datasets/allenai/sciq) by Welbl et al. (2017), CC BY-NC 3.0 (non-commercial use only).
