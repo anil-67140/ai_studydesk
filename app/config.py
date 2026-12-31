@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     require_auth: bool = False
     rate_limit_per_minute: int = Field(default=20, ge=1)
 
+    # Accounts, shared storage and agent controls (empty keeps local mode)
+    database_url: str = ""
+    redis_url: str = ""
+    jwt_secret: SecretStr = SecretStr("")
+    approve_plans: bool = False
+
     # Features
     rerank: bool = False
     cache_ttl_seconds: int = Field(default=600, ge=0)

@@ -4,6 +4,7 @@ import logging
 import secrets
 import time
 import uuid
+import jwt
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from app.factory import Services, build_services
 from app.guard import looks_like_injection
 from app.llm import LLMError
 from app.reliability import RateLimiter, TTLCache
-from app.schemas import AgentRequest, AgentResponse, AskRequest, AskResponse, StudyPlan
+from app.schemas import Credentials, AgentRequest, AgentResponse, AskRequest, AskResponse, StudyPlan
 
 logger = logging.getLogger("studydesk")
 PAGE = Path(__file__).parent / "static" / "index.html"
@@ -33,6 +34,14 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
     limiter = RateLimiter(settings.rate_limit_per_minute)
     cache = TTLCache(settings.cache_ttl_seconds)
 
+    secret = settings.jwt_secret.get_secret_value()
+    if secret and (len(secret) < 32 or not settings.database_url):
+        raise RuntimeError("Accounts need DATABASE_URL and a JWT_SECRET of 32+ characters.")
+    if settings.redis_url:
+        from app.shared import RedisCache, RedisLimiter
+        limiter = RedisLimiter(settings.redis_url, settings.rate_limit_per_minute)
+        cache = RedisCache(settings.redis_url, settings.cache_ttl_seconds)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.services = services or build_services(settings)
@@ -46,8 +55,42 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
         # Limit first, so that guessing keys is also slowed down.
         if not limiter.allow(request.client.host if request.client else "unknown"):
             raise HTTPException(429, "Too many requests. Wait a minute.", {"Retry-After": "60"})
+        if secret:  # accounts replace the shared key
+            if request.url.path.startswith("/auth/") or (
+                expected_key and secrets.compare_digest((key or "").encode(), expected_key.encode())):
+                return
+            current_user(request)
+            return
         if expected_key and not secrets.compare_digest((key or "").encode(), expected_key.encode()):
             raise HTTPException(401, "Missing or wrong API key.")
+
+    def current_user(request: Request) -> str:
+        if not secret:
+            return "local"
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        try:
+            return jwt.decode(token, secret, algorithms=["HS256"])["sub"]
+        except jwt.InvalidTokenError:
+            raise HTTPException(401, "Log in first.")
+
+    @app.post("/auth/{action}", dependencies=[Depends(protect)])
+    def auth(action: str, body: Credentials, request: Request):
+        store = request.app.state.services.plans
+        if not secret or action not in ("register", "login"):
+            raise HTTPException(404, "Not available")
+        if action == "register" and not store.register(body.username, body.password):
+            raise HTTPException(409, "Username taken")
+        if not store.verify(body.username, body.password):
+            raise HTTPException(401, "Wrong username or password")
+        claims = {"sub": body.username, "exp": int(time.time()) + 3600}
+        return {"access_token": jwt.encode(claims, secret, algorithm="HS256")}
+
+    @app.post("/approvals/{thread_id}", response_model=AgentResponse, dependencies=[Depends(protect)])
+    def approve(thread_id: str, approved: bool, request: Request, user: str = Depends(current_user)):
+        result = request.app.state.services.agents.resume(thread_id, approved, user)
+        if result is None:
+            raise HTTPException(404, "Nothing to approve")
+        return result
 
     def check_input(text: str) -> None:
         if looks_like_injection(text):
@@ -80,6 +123,10 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
     def page():
         return FileResponse(PAGE)
 
+    @app.get("/config")
+    def config() -> dict:
+        return {"accounts": bool(secret)}
+
     @app.get("/health")
     def health(request: Request) -> dict:
         documents = len(request.app.state.services.rag.retriever.documents)
@@ -103,18 +150,18 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
         return result
 
     @app.post("/agent", response_model=AgentResponse, dependencies=[Depends(protect)])
-    def agent(body: AgentRequest, request: Request) -> AgentResponse:
+    def agent(body: AgentRequest, request: Request, user: str = Depends(current_user)) -> AgentResponse:
         check_input(body.message)
-        return request.app.state.services.agents.run(body.message)
+        return request.app.state.services.agents.run(body.message, user)
 
     @app.post("/agent/stream", dependencies=[Depends(protect)])
-    def agent_stream(body: AgentRequest, request: Request):
+    def agent_stream(body: AgentRequest, request: Request, user: str = Depends(current_user)):
         check_input(body.message)
         agents = request.app.state.services.agents
 
         def events():
             try:
-                for kind, value in agents.stream(body.message):
+                for kind, value in agents.stream(body.message, user):
                     data = value if kind == "step" else value.model_dump()
                     yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
             except LLMError as error:
@@ -124,7 +171,7 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
         return StreamingResponse(events(), media_type="text/event-stream")
 
     @app.get("/plans", response_model=list[StudyPlan], dependencies=[Depends(protect)])
-    def plans(request: Request):
-        return request.app.state.services.plans.list()
+    def plans(request: Request, user: str = Depends(current_user)):
+        return request.app.state.services.plans.list(user)
 
     return app

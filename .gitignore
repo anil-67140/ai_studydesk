@@ -4,3 +4,5 @@ storage/
 __pycache__/
 .pytest_cache/
 eval_report.json
+
+storage.db

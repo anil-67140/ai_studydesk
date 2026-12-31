@@ -1,60 +1,44 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StudyDesk AI</title>
+﻿<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StudyDesk AI</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
-  input, textarea, button { font: inherit; padding: .5rem; width: 100%; box-sizing: border-box; margin: .25rem 0; }
-  pre { white-space: pre-wrap; background: #f3f3f3; color: #111; padding: 1rem; border-radius: 6px; }
-</style>
-</head>
-<body>
-<h1>StudyDesk AI</h1>
-<p>Ask a science question, or request a quiz or a study plan.</p>
-<input id="key" type="password" placeholder="API key (only if the server needs one)">
-<textarea id="message" rows="3" placeholder="Make a 3 question quiz about cells"></textarea>
-<button id="send">Send</button>
-<pre id="out">Ready.</pre>
+:root{color-scheme:light dark;--bg:#f3f4fb;--card:#fff;--text:#181a2e;--mute:#686d8a;--line:#e3e5f1;--accent:#6150e8;--good:#14804a;--bad:#c4314b}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1020;--card:#181a30;--text:#eef0ff;--mute:#9ca1c2;--line:#2c2f4d;--good:#4fd18b;--bad:#ff7b90}}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,sans-serif}
+header{background:linear-gradient(120deg,#6150e8,#9b4dd6);color:#fff;padding:22px;display:flex;justify-content:space-between;align-items:center}h1{margin:0;font-size:22px}
+main{max-width:1100px;margin:auto;padding:20px;display:grid;gap:16px;grid-template-columns:minmax(0,2fr) minmax(0,1fr)}@media(max-width:800px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:16px;overflow-wrap:anywhere}h2,h3{margin:0 0 8px;font-size:16px}
+input,textarea,button{font:inherit;border-radius:10px;border:1px solid var(--line);padding:10px 14px;background:var(--card);color:var(--text)}input,textarea{width:100%;margin-bottom:10px}
+button{cursor:pointer;background:var(--accent);color:#fff;border:0;margin:0 6px 6px 0}button.alt{background:var(--bg);color:var(--text);border:1px solid var(--line)}button:disabled{opacity:.6;cursor:default}
+button.right{background:var(--good)}button.wrong{background:var(--bad)}#login{max-width:380px;margin:60px auto}small{color:var(--mute)}#err{color:var(--bad)}
+</style></head><body>
+<header><h1>📚 StudyDesk AI</h1><button id="out" class="alt" hidden>Log out</button></header>
+<form id="login" class="card" hidden><h2>Welcome</h2><input id="u" placeholder="Username (letters, numbers, _ only)" required><input id="p" type="password" placeholder="Password (8+ characters)" minlength="8" required><button value="login">Log in</button><button value="register" class="alt">Create account</button></form>
+<p id="err" style="text-align:center"></p>
+<main id="app" hidden><div>
+<form id="ask" class="card"><textarea id="text" rows="3" placeholder="Ask a science question, or request a quiz or study plan" required></textarea><button id="send">Send</button>
+<button type="button" class="alt" data-q="What is photosynthesis?">Ask</button><button type="button" class="alt" data-q="Make a 3 question quiz about cells">Quiz</button><button type="button" class="alt" data-q="Create a 3 day study plan about gravity">Study plan</button></form>
+<div id="results" aria-live="polite"></div></div>
+<aside><section class="card"><h2>Saved plans</h2><div id="plans"></div></section><section class="card"><h2>Usage (this server)</h2><div id="stats"></div></section></aside></main>
 <script>
-const out = document.getElementById("out");
-const button = document.getElementById("send");
+const $=i=>document.getElementById(i);let token="",accounts=false;
+function el(tag,text="",parent,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;if(parent)parent.append(e);return e}
+async function api(url,body,method){const r=await fetch(url,{method:method||(body?"POST":"GET"),headers:{"Content-Type":"application/json",...(token&&{Authorization:"Bearer "+token})},body:body&&JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Please check your input ("+r.status+")");return d}
+function showPlan(plan,box){el("h3",plan.topic,box);for(const d of plan.days){el("strong",`Day ${d.day}: ${d.goal}`,box);const l=el("ul","",box);d.tasks.forEach(t=>el("li",t,l))}}
+function render(d,box){box.replaceChildren();el("p",d.message,box);
+ d.quiz?.questions.forEach((q,n)=>{el("h3",`${n+1}. ${q.question}`,box);const g=el("div","",box);q.options.forEach((o,i)=>{const b=el("button",o,g,"alt");b.type="button";b.onclick=()=>{[...g.children].forEach((x,j)=>{x.disabled=true;if(j===q.correct_index)x.className="right"});if(i!==q.correct_index)b.className="wrong"}})});
+ if(d.plan)showPlan(d.plan,box);
+ if(d.thread_id)for(const ok of[true,false]){const b=el("button",ok?"Approve and save":"Discard",box,ok?"":"alt");b.onclick=async()=>{box.querySelectorAll("button").forEach(x=>x.disabled=true);try{render(await api(`/approvals/${d.thread_id}?approved=${ok}`,null,"POST"),box);refresh()}catch(e){el("p",e.message,box);box.querySelectorAll("button").forEach(x=>x.disabled=false)}}}
+ if(d.sources?.length){const s=el("details","",box);el("summary","Sources",s);d.sources.forEach(x=>el("p",`[${x.id}] ${x.text}`,s))}
+ if(d.steps)el("small",d.steps.join(" → "),box)}
+async function refresh(){try{const [plans,m]=await Promise.all([api("/plans"),api("/metrics")]);$("plans").replaceChildren();$("stats").replaceChildren();
+ plans.slice().reverse().forEach(p=>{const d=el("details","",$("plans"));el("summary",p.topic,d);showPlan(p,d)});if(!plans.length)el("small","No saved plans yet.",$("plans"));
+ for(const [k,label] of [["requests","Requests"],["llm_calls","Model calls"],["estimated_tokens","Estimated tokens"],["llm_failures","Failures"],["cache_hits","Cache hits"]])el("div",`${label}: ${Math.round(m[k]||0)}`,$("stats"))}catch(e){$("err").textContent=e.message}}
+function enter(){$("login").hidden=true;$("app").hidden=false;$("out").hidden=!accounts;$("err").textContent="";refresh()}
+$("login").onsubmit=async e=>{e.preventDefault();try{token=(await api("/auth/"+(e.submitter?.value||"login"),{username:$("u").value,password:$("p").value})).access_token;enter()}catch(x){$("err").textContent=x.message}};
+$("out").onclick=()=>location.reload();
+$("ask").onsubmit=async e=>{e.preventDefault();const q=$("text").value.trim();if(!q)return;const box=el("div","",null,"card");$("results").prepend(box);el("p","Working on it…",box);$("send").disabled=true;
+ try{render(await api("/agent",{message:q}),box);$("text").value=""}catch(x){box.replaceChildren();el("p",x.message,box)}$("send").disabled=false;refresh()};
+document.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{$("text").value=b.dataset.q;$("text").focus()});
+api("/config").then(c=>{accounts=c.accounts;accounts?$("login").hidden=false:enter()}).catch(e=>$("err").textContent=e.message);
+</script></body></html>
 
-function format(r) {
-  let text = r.message + "\n";
-  (r.quiz?.questions || []).forEach((q, i) => {
-    text += `\n${i + 1}. ${q.question}\n` +
-      q.options.map((o, n) => `   ${"ABCD"[n]}) ${o}`).join("\n") +
-      `\n   Answer: ${"ABCD"[q.correct_index]}\n`;
-  });
-  (r.plan?.days || []).forEach(d => {
-    text += `\nDay ${d.day}: ${d.goal}\n - ${d.tasks.join("\n - ")}\n`;
-  });
-  r.sources.forEach(s => { text += `\n[${s.id}] ${s.text}\n`; });
-  return text;
-}
-
-button.onclick = async () => {
-  button.disabled = true;
-  out.textContent = "Working...";
-  try {
-    const response = await fetch("/agent", {
-      method: "POST",
-      headers: {"Content-Type": "application/json",
-                "X-API-Key": document.getElementById("key").value},
-      body: JSON.stringify({message: document.getElementById("message").value})
-    });
-    const data = await response.json();
-    // textContent never runs HTML from the model.
-    out.textContent = response.ok ? format(data)
-      : (typeof data.detail === "string" ? data.detail : "Please check your message.");
-  } catch (error) {
-    out.textContent = "Could not reach the server.";
-  } finally {
-    button.disabled = false;
-  }
-};
-</script>
-</body>
-</html>

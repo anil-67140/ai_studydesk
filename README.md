@@ -7,14 +7,31 @@ A study assistant that answers science questions with sources, makes multiple ch
 
 ## Features
 
-- **Multi-agent workflow (LangGraph):** planner, researcher, specialist and checker
+- **Multi-agent workflow (LangGraph):** planner, researcher, specialist and checker, with parallel retrieval, saved checkpoints and a model call limit
+- **Human approval and memory:** optional approval before saving a plan, and memory of recent requests
+- **Accounts:** optional login with private study plans (SQLite or PostgreSQL)
 - **Checked output:** code rules and a model review; one retry, and failed drafts are never returned or saved
 - **Hybrid search:** Qdrant vectors and BM25, merged with rank fusion, with optional LLM reranking
 - **Function calling:** the planner picks one of three tools with validated arguments
 - **Model fallback:** Gemini for chat, with Groq as an optional backup
-- **API protections:** API key, rate limit, input filter and response cache
+- **API protections:** API key or login, rate limit, input filter and response cache (optionally in Redis)
 - **Interfaces:** web page, REST API with streaming, and an MCP server
-- **Engineering:** 35 tests that need no API key, CI, Docker, Render blueprint and optional Langfuse tracing
+- **Engineering:** 42 tests that need no API key, CI, Docker, Render blueprint and optional Langfuse tracing
+
+## Agent workflow
+
+```mermaid
+flowchart LR
+  P[Planner + memory] --> R[Parallel retrieval] --> S[Specialist] --> C[Checker]
+  C -- retry once --> S
+  C -- study plan --> A{Human approval} --> D[(Saved per user)]
+```
+
+Optional settings: `DATABASE_URL` (memory, private plans), `JWT_SECRET` (accounts via `/auth/register` and `/auth/login`), `REDIS_URL` (shared cache and rate limit), `APPROVE_PLANS=true` (approve with `POST /approvals/{thread_id}`). Checkpoints are stored in SQLite. Token counts in `/metrics` are estimates. The web page supports login, quizzes, plan approval, saved plans and usage counts.
+
+## Extended evaluation
+
+`python -m scripts.evaluate_v2` reports Recall@4, Precision@4, NDCG@4, MRR, tool choice and faithfulness on `eval/questions.json`. Load test: `locust -H http://127.0.0.1:8000`.
 
 ## Documentation
 
@@ -35,6 +52,7 @@ A study assistant that answers science questions with sources, makes multiple ch
 | Agents | LangGraph |
 | Models | Gemini (chat and embeddings), Groq (backup chat) |
 | Retrieval | Qdrant, rank-bm25 |
+| Storage and accounts | SQLite or PostgreSQL, Redis, PyJWT |
 | Tooling | pytest, GitHub Actions, Docker, Langfuse |
 
 ## Quick start
@@ -65,10 +83,13 @@ uvicorn app.main:create_app --factory     # open http://127.0.0.1:8000
 | POST | `/agent` | Answer, quiz or study plan |
 | POST | `/agent/stream` | Same, with progress events |
 | GET | `/plans` | Saved study plans |
+| POST | `/auth/register`, `/auth/login` | Accounts (when `JWT_SECRET` is set) |
+| POST | `/approvals/{thread_id}` | Approve or reject saving a plan |
+| GET | `/config` | Whether accounts are on |
 | GET | `/metrics` | Request counters |
 | GET | `/health` | Status and passage count |
 
-Interactive docs are at `/docs`. When `APP_API_KEY` is set, send it in the `X-API-Key` header (not needed for `/health`).
+Interactive docs are at `/docs`. Without accounts, a set `APP_API_KEY` must be sent in the `X-API-Key` header. With `JWT_SECRET` set, send `Authorization: Bearer <token>` instead.
 
 ## Testing and evaluation
 
@@ -76,9 +97,26 @@ Interactive docs are at `/docs`. When `APP_API_KEY` is set, send it in the `X-AP
 pytest                                                      # no key or internet needed
 python -m scripts.evaluate --cases 30                       # hit@4 and MRR
 python -m scripts.evaluate --cases 15 --rerank --answers 5  # adds reranking and answer checks
+python -m scripts.evaluate_v2                               # independent questions
 ```
 
-Results are saved in `eval_report.json`. SciQ questions were written from their passages, so scores are optimistic. Stop the API first if you use local storage.
+Results are saved in `eval_report.json` and `eval_report_v2.json`. Stop the API first if you use local storage.
+
+### Results
+
+| Metric | Score |
+|---|---|
+| Recall@4 | 0.85 |
+| Precision@4 | 0.34 |
+| NDCG@4 | 0.72 |
+| MRR | 0.72 |
+| Faithfulness (LLM judge) | 1.00 |
+| Citation accuracy | 1.00 |
+| Tool choice accuracy | 1.00 |
+
+Measured on 8 hand-written retrieval questions. Relevance is decided by keyword matching. Answer checks cover only a few cases and tool choice covers 3, so treat these scores as indicative.
+
+On SciQ questions, all search methods scored 1.0 for hit@4 and MRR. Those questions were written from the indexed passages, so that result is optimistic.
 
 ## MCP server
 
@@ -115,8 +153,9 @@ docs/              diagrams
 
 - The injection filter catches only obvious attacks
 - The checker is a model too and can be wrong
-- One shared API key: no user accounts, and all users see all saved plans
-- Cache, rate limit and metrics are in memory, for a single server
+- Without `JWT_SECRET`, all users share saved plans
+- Metrics are in memory; cache and rate limit are too unless `REDIS_URL` is set
+- Memory covers only recent requests, and token counts are estimates
 - Behind a hosting proxy, visitors may share one rate limit
 - Do not send private data: free tier providers may use it
 

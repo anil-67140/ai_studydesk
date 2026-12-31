@@ -1,0 +1,10 @@
+{
+  "cases": 8,
+  "recall@4": 0.854,
+  "precision@4": 0.344,
+  "ndcg@4": 0.72,
+  "mrr": 0.719,
+  "faithfulness": 1.0,
+  "citation_accuracy": 1.0,
+  "tool_accuracy": 1.0
+}

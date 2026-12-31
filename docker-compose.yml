@@ -1,4 +1,10 @@
 services:
+  db:
+    image: postgres:17
+    environment: {POSTGRES_USER: app, POSTGRES_PASSWORD: app, POSTGRES_DB: app}
+    volumes: ["pg_data:/var/lib/postgresql/data"]
+  redis:
+    image: redis:7
   qdrant:
     image: qdrant/qdrant:latest
     ports:
@@ -12,10 +18,15 @@ services:
     env_file: .env
     environment:
       QDRANT_URL: http://qdrant:6333
+      DATABASE_URL: postgresql+psycopg://app:app@db:5432/app
+      REDIS_URL: redis://redis:6379/0
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       - qdrant
+      - db
+      - redis
 
 volumes:
   qdrant_data:
+  pg_data:

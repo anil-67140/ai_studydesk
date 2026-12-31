@@ -14,12 +14,12 @@ class PlanStore:
         self.path = Path(path)
         self._lock = threading.Lock()
 
-    def list(self) -> list[StudyPlan]:
+    def list(self, user: str = "local") -> list[StudyPlan]:
         if not self.path.exists():
             return []
         return [StudyPlan.model_validate(p) for p in json.loads(self.path.read_text("utf-8"))]
 
-    def save(self, plan: StudyPlan) -> None:
+    def save(self, plan: StudyPlan, user: str = "local") -> None:
         # The file path is fixed: the model can never choose where to write.
         with self._lock:
             plans = (self.list() + [plan])[-MAX_PLANS:]

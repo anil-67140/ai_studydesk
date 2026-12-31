@@ -4,11 +4,15 @@ planner -> researcher -> specialist (tutor, quiz maker or plan maker) -> checker
 The checker can send work back once. Failed checks are never returned or saved.
 """
 import json
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 
 from app.llm import LLMError
+from app.meter import budget
 from app.rag import NOT_FOUND, SYSTEM_PROMPT, RAGService, build_prompt
 from app.schemas import (
     AgentResponse, AnswerArgs, LLMAnswer, PlanArgs, Quiz, QuizArgs, SearchHit,
@@ -34,6 +38,9 @@ CHECKER_PROMPT = (
 
 class State(TypedDict, total=False):
     message: str
+    user: str
+    history: list[str]
+    save: bool
     call: ToolCall
     args: AnswerArgs
     hits: list[SearchHit]
@@ -45,11 +52,13 @@ class State(TypedDict, total=False):
 
 
 class AgentService:
-    def __init__(self, rag: RAGService, plans: PlanStore):
+    def __init__(self, rag: RAGService, plans: PlanStore, checkpointer=None, require_approval: bool = False):
+        self.require_approval = require_approval and checkpointer is not None
+        self.checkpointer = checkpointer
         self.rag, self.plans = rag, plans
         self.llm = rag.llm
         graph = StateGraph(State)
-        for name in ("planner", "researcher", "specialist", "checker"):
+        for name in ("planner", "researcher", "specialist", "checker", "approval"):
             graph.add_node(name, self._traced(name, getattr(self, f"_{name}")))
         graph.add_edge(START, "planner")
         graph.add_edge("planner", "researcher")
@@ -57,9 +66,12 @@ class AgentService:
         graph.add_edge("specialist", "checker")
         graph.add_conditional_edges(
             "checker",
-            lambda s: "specialist" if not s["approved"] and s["attempts"] < 2 else END,
+            lambda s: "specialist" if not s["approved"] and s["attempts"] < 2 else (
+                "approval" if self.require_approval and s["approved"]
+                and isinstance(s["draft"], StudyPlan) else END),
         )
-        self.graph = graph.compile()
+        graph.add_edge("approval", END)
+        self.graph = graph.compile(checkpointer=checkpointer)
 
     def _traced(self, name, node):
         def run(state: State) -> dict:
@@ -70,7 +82,7 @@ class AgentService:
         return run
 
     def _planner(self, state: State) -> dict:
-        call = self.llm.choose_tool(PLANNER_PROMPT, state["message"], TOOLS)
+        call = self.llm.choose_tool(PLANNER_PROMPT, "\n".join(["Earlier requests:", *state.get("history", []), "Current request:", state["message"]]), TOOLS)
         try:
             args = TOOLS[call.name][1].model_validate(call.args)
         except ValueError as error:
@@ -78,7 +90,15 @@ class AgentService:
         return {"call": call, "args": args, "attempts": 0, "feedback": ""}
 
     def _researcher(self, state: State) -> dict:
-        return {"hits": self.rag.retrieve(state["args"].topic, 4), "approved": False}
+        # Search the topic and the full request in parallel, then merge.
+        queries = [state["args"].topic, state["message"]]
+        with ThreadPoolExecutor(2) as pool:
+            first, second = pool.map(lambda q: self.rag.retrieve(q, 4), queries)
+        merged = {h.id: h for pair in zip(first, second) for h in pair}
+        return {"hits": list(merged.values())[:4], "approved": False}
+
+    def _approval(self, state: State) -> dict:
+        return {"save": bool(interrupt("Save this study plan?"))}
 
     def _specialist(self, state: State) -> dict:
         args, name = state["args"], state["call"].name
@@ -138,20 +158,46 @@ class AgentService:
             return AgentResponse(
                 tool=tool, ok=True, message="Quiz ready.", quiz=draft, sources=hits, steps=steps
             )
-        self.plans.save(draft)
+        if not state.get("save", True):
+            return AgentResponse(tool=tool, ok=False, message="Plan was not saved.", plan=draft, steps=steps)
+        self.plans.save(draft, state.get("user", "local"))
         return AgentResponse(
             tool=tool, ok=True, message="Plan saved.", plan=draft, sources=hits, steps=steps
         )
 
-    def run(self, message: str) -> AgentResponse:
-        with self.rag.tracer.span("agent_run", "chain", message=message):
-            return self._result(self.graph.invoke({"message": message}))
+    def _start(self, message: str, user: str):
+        budget.set([0])
+        history = self.plans.history(user) if hasattr(self.plans, "history") else []
+        if hasattr(self.plans, "remember"):
+            self.plans.remember(user, message)
+        thread = str(uuid.uuid4())
+        return {"message": message, "user": user, "history": history}, {"configurable": {"thread_id": thread}}
 
-    def stream(self, message: str):
+    def _finish(self, state, config) -> AgentResponse:
+        if self.checkpointer and self.graph.get_state(config).interrupts:
+            return AgentResponse(tool=state["call"].name, ok=False, message="Approval needed to save.",
+                                 plan=state["draft"], steps=state["steps"],
+                                 thread_id=config["configurable"]["thread_id"])
+        return self._result(state)
+
+    def run(self, message: str, user: str = "local") -> AgentResponse:
+        with self.rag.tracer.span("agent_run", "chain", message=message):
+            state, config = self._start(message, user)
+            return self._finish(self.graph.invoke(state, config), config)
+
+    def resume(self, thread_id: str, approved: bool, user: str) -> AgentResponse | None:
+        config = {"configurable": {"thread_id": thread_id}}
+        snapshot = self.graph.get_state(config)
+        if not snapshot.interrupts or snapshot.values.get("user") != user:
+            return None
+        return self._result(self.graph.invoke(Command(resume=approved), config))
+
+    def stream(self, message: str, user: str = "local"):
         """Yield ('step', name) as each agent finishes, then ('result', response)."""
-        state: State = {"message": message}
-        for update in self.graph.stream(state, stream_mode="updates"):
+        state, config = self._start(message, user)
+        for update in self.graph.stream(state, config, stream_mode="updates"):
             for node, change in update.items():
-                state.update(change)
-                yield "step", node
-        yield "result", self._result(state)
+                if node != "__interrupt__":
+                    state.update(change or {})
+                    yield "step", node
+        yield "result", self._finish(state, config)

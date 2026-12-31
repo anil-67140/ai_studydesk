@@ -88,6 +88,7 @@ class ToolCall(BaseModel):
 
 
 class AgentResponse(BaseModel):
+    thread_id: str | None = None
     tool: str
     ok: bool
     message: str
@@ -101,3 +102,8 @@ class AgentResponse(BaseModel):
         if not self.ok:
             self.quiz, self.plan, self.sources = None, None, []
         return self
+
+
+class Credentials(BaseModel):
+    username: str = Field(pattern=r"^[A-Za-z0-9_]{3,30}$")
+    password: str = Field(min_length=8, max_length=100)
