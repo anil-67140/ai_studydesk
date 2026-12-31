@@ -8,6 +8,7 @@ from google.genai import types
 from pydantic import BaseModel
 
 from app.config import Settings
+from app.meter import usage
 from app.schemas import ToolCall
 
 T = TypeVar("T", bound=BaseModel)
@@ -30,6 +31,12 @@ class ChatModel(Protocol):
 class LLM(ChatModel, Protocol):
     def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
     def embed_query(self, text: str) -> list[float]: ...
+
+
+def _count(response) -> None:
+    used = getattr(response, "usage_metadata", None)
+    if used and used.prompt_token_count:
+        usage.set((used.prompt_token_count, used.candidates_token_count or 0))
 
 
 class GeminiLLM:
@@ -77,6 +84,7 @@ class GeminiLLM:
                     response_schema=schema,
                 ),
             )
+            _count(response)
             return schema.model_validate_json(response.text or "")
         except Exception as error:
             raise LLMError(f"Gemini request failed: {error}") from error
@@ -102,6 +110,7 @@ class GeminiLLM:
                     ),
                 ),
             )
+            _count(response)
             call = response.function_calls[0]
             return ToolCall(name=call.name, args=dict(call.args or {}))
         except Exception as error:
@@ -131,7 +140,10 @@ class GroqLLM:
             },
         )
         response.raise_for_status()
-        return response.json()["choices"][0]["message"]
+        data = response.json()
+        if used := data.get("usage"):
+            usage.set((used["prompt_tokens"], used["completion_tokens"]))
+        return data["choices"][0]["message"]
 
     def structured(self, system: str, prompt: str, schema: type[T]) -> T:
         system = f"{system}\nReply with JSON matching this schema: {json.dumps(schema.model_json_schema())}"

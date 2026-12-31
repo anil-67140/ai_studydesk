@@ -29,6 +29,10 @@ flowchart LR
 
 Optional settings: `DATABASE_URL` (memory, private plans), `JWT_SECRET` (accounts via `/auth/register` and `/auth/login`), `REDIS_URL` (shared cache and rate limit), `APPROVE_PLANS=true` (approve with `POST /approvals/{thread_id}`). Checkpoints are stored in SQLite. Token counts in `/metrics` are estimates. The web page supports login, quizzes, plan approval, saved plans and usage counts.
 
+## Agent evaluation, resume and cost
+
+`python -m scripts.evaluate_agents` reports routing accuracy, checker error detection, answer correctness and workflow success. A failed run returns a `thread_id`; continue it with `POST /resume/{thread_id}`. Set `PRICE_INPUT_PER_MILLION` and `PRICE_OUTPUT_PER_MILLION` to your model's prices to track cost.
+
 ## Extended evaluation
 
 `python -m scripts.evaluate_v2` reports Recall@4, Precision@4, NDCG@4, MRR, tool choice and faithfulness on `eval/questions.json`. Load test: `locust -H http://127.0.0.1:8000`.

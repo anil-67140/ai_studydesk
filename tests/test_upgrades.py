@@ -1,3 +1,6 @@
+import os
+import uuid
+import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from app.agents import AgentService
 from app.schemas import ToolCall
@@ -29,3 +32,16 @@ def test_accounts_replace_api_key(services, tmp_path):
         assert api.get("/plans").status_code == 401
         token = api.post("/auth/register", json={"username": "ali", "password": "password1"}).json()["access_token"]
         assert api.get("/plans", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+def test_resume_after_failure_and_memory(rag, llm, tmp_path):
+    from app.llm import LLMError
+    store = Store(os.getenv("TEST_DATABASE_URL", f"sqlite:///{tmp_path}/r.db"))
+    agents = AgentService(rag, store, InMemorySaver())
+    user = uuid.uuid4().hex
+    original, llm.structured = llm.structured, lambda *a: (_ for _ in ()).throw(LLMError("down"))
+    with pytest.raises(LLMError) as failed:
+        agents.run("what do plants use", user)
+    llm.structured = original
+    assert agents.retry(failed.value.thread_id, "someone-else") is None
+    assert agents.retry(failed.value.thread_id, user).ok
+    assert any(m.startswith("Assistant:") for m in store.history(user))

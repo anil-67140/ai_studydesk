@@ -36,7 +36,7 @@ def build_services(settings: Settings) -> Services:
     metrics = Metrics()
     backup = GroqLLM(settings) if settings.groq_api_key.get_secret_value() else None
     llm = FallbackLLM(GeminiLLM(settings), backup, metrics)
-    llm = MeteredLLM(llm, metrics)
+    llm = MeteredLLM(llm, metrics, prices=(settings.price_input_per_million, settings.price_output_per_million))
     client = open_qdrant(settings)
     retriever = HybridRetriever(client, settings.collection)
     retriever.load()

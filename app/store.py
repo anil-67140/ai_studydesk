@@ -57,4 +57,4 @@ class Store:
         self._add(user, "chat", message)
 
     def history(self, user: str) -> "builtins.list[str]":
-        return self._last(user, "chat", 4)
+        return self._last(user, "chat", 8)

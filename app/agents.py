@@ -12,7 +12,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from app.llm import LLMError
-from app.meter import budget
+from app.meter import agent, budget
 from app.rag import NOT_FOUND, SYSTEM_PROMPT, RAGService, build_prompt
 from app.schemas import (
     AgentResponse, AnswerArgs, LLMAnswer, PlanArgs, Quiz, QuizArgs, SearchHit,
@@ -75,6 +75,7 @@ class AgentService:
 
     def _traced(self, name, node):
         def run(state: State) -> dict:
+            agent.set(name)
             with self.rag.tracer.span(name, "agent"):
                 update = node(state)
             return {**update, "steps": state.get("steps", []) + [name]}
@@ -178,19 +179,40 @@ class AgentService:
             return AgentResponse(tool=state["call"].name, ok=False, message="Approval needed to save.",
                                  plan=state["draft"], steps=state["steps"],
                                  thread_id=config["configurable"]["thread_id"])
-        return self._result(state)
+        return self._remember(state["user"], self._result(state))
+
+    def _remember(self, user: str, result: AgentResponse) -> AgentResponse:
+        if result.ok and hasattr(self.plans, "remember"):
+            self.plans.remember(user, f"Assistant: {result.message[:300]}")
+        return result
 
     def run(self, message: str, user: str = "local") -> AgentResponse:
         with self.rag.tracer.span("agent_run", "chain", message=message):
             state, config = self._start(message, user)
-            return self._finish(self.graph.invoke(state, config), config)
+            try:
+                return self._finish(self.graph.invoke(state, config), config)
+            except LLMError as error:
+                if self.checkpointer:
+                    error.thread_id = config["configurable"]["thread_id"]
+                raise
+
+    def retry(self, thread_id: str, user: str) -> AgentResponse | None:
+        """Continue a failed run from its last saved step."""
+        config = {"configurable": {"thread_id": thread_id}}
+        if not self.checkpointer:
+            return None
+        snapshot = self.graph.get_state(config)
+        if snapshot.values.get("user") != user or not snapshot.next or snapshot.interrupts:
+            return None
+        budget.set([0])
+        return self._finish(self.graph.invoke(None, config), config)
 
     def resume(self, thread_id: str, approved: bool, user: str) -> AgentResponse | None:
         config = {"configurable": {"thread_id": thread_id}}
         snapshot = self.graph.get_state(config)
         if not snapshot.interrupts or snapshot.values.get("user") != user:
             return None
-        return self._result(self.graph.invoke(Command(resume=approved), config))
+        return self._remember(user, self._result(self.graph.invoke(Command(resume=approved), config)))
 
     def stream(self, message: str, user: str = "local"):
         """Yield ('step', name) as each agent finishes, then ('result', response)."""

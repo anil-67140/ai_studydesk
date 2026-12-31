@@ -1,6 +1,5 @@
 """Retrieval, tool-choice and faithfulness evaluation. Uses your API quota."""
-import json, math
-import re
+import json, math, re
 from pathlib import Path
 from app.agents import CHECKER_PROMPT, PLANNER_PROMPT, TOOLS
 from app.config import Settings
@@ -12,7 +11,7 @@ rag, llm = services.rag, services.rag.llm
 rows, faithful, cited = [], [], []
 for n, case in enumerate(json.loads(Path("eval/questions.json").read_text())):
     relevant = {i for i, d in rag.retriever.documents.items()
-            if all(re.search(rf"\b{k}s?\b", d.text.lower()) for k in case["keywords"])}
+                if all(re.search(rf"\b{k}s?\b", d.text.lower()) for k in case["keywords"])}
     if not relevant:
         continue  # topic is not in the indexed passages
     hits = rag.retrieve(case["q"], 4)
@@ -27,7 +26,7 @@ for n, case in enumerate(json.loads(Path("eval/questions.json").read_text())):
             used = answer.model_dump().get("sources", [])
             cited.append(bool(used) and all(s["id"] in relevant for s in used))
         review = json.dumps({"draft": answer.model_dump(mode="json"), "passages": [h.text for h in hits]})
-        if answer.answered: faithful.append(llm.structured(CHECKER_PROMPT, review, Verdict).supported)
+        faithful.append(llm.structured(CHECKER_PROMPT, review, Verdict).supported)
 tools = [("What is photosynthesis?", "answer_question"), ("Quiz me on cells", "make_quiz"),
          ("Plan 3 days to learn gravity", "create_study_plan")]
 report = {"cases": len(rows)}

@@ -85,6 +85,13 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
         claims = {"sub": body.username, "exp": int(time.time()) + 3600}
         return {"access_token": jwt.encode(claims, secret, algorithm="HS256")}
 
+    @app.post("/resume/{thread_id}", response_model=AgentResponse, dependencies=[Depends(protect)])
+    def resume_run(thread_id: str, request: Request, user: str = Depends(current_user)):
+        result = request.app.state.services.agents.retry(thread_id, user)
+        if result is None:
+            raise HTTPException(404, "Nothing to resume")
+        return result
+
     @app.post("/approvals/{thread_id}", response_model=AgentResponse, dependencies=[Depends(protect)])
     def approve(thread_id: str, approved: bool, request: Request, user: str = Depends(current_user)):
         result = request.app.state.services.agents.resume(thread_id, approved, user)
@@ -117,7 +124,8 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
         from fastapi.responses import JSONResponse
 
         logger.error("%s", error)  # details stay in the log
-        return JSONResponse({"detail": UNAVAILABLE}, status_code=503)
+        body = {"detail": UNAVAILABLE, "thread_id": getattr(error, "thread_id", None)}
+        return JSONResponse(body, status_code=503)
 
     @app.get("/", include_in_schema=False)
     def page():

@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = SecretStr("")
     approve_plans: bool = False
 
+    price_input_per_million: float = 0
+    price_output_per_million: float = 0
+
     # Features
     rerank: bool = False
     cache_ttl_seconds: int = Field(default=600, ge=0)

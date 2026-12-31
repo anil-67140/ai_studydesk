@@ -1,4 +1,4 @@
-﻿<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StudyDesk AI</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StudyDesk AI</title>
 <style>
 :root{color-scheme:light dark;--bg:#f3f4fb;--card:#fff;--text:#181a2e;--mute:#686d8a;--line:#e3e5f1;--accent:#6150e8;--good:#14804a;--bad:#c4314b}
 @media(prefers-color-scheme:dark){:root{--bg:#0e1020;--card:#181a30;--text:#eef0ff;--mute:#9ca1c2;--line:#2c2f4d;--good:#4fd18b;--bad:#ff7b90}}
@@ -22,7 +22,7 @@ button.right{background:var(--good)}button.wrong{background:var(--bad)}#login{ma
 const $=i=>document.getElementById(i);let token="",accounts=false;
 function el(tag,text="",parent,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;if(parent)parent.append(e);return e}
 async function api(url,body,method){const r=await fetch(url,{method:method||(body?"POST":"GET"),headers:{"Content-Type":"application/json",...(token&&{Authorization:"Bearer "+token})},body:body&&JSON.stringify(body)});
- const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Please check your input ("+r.status+")");return d}
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(typeof d.detail==="string"?d.detail:"Please check your input ("+r.status+")"),{thread:d.thread_id});return d}
 function showPlan(plan,box){el("h3",plan.topic,box);for(const d of plan.days){el("strong",`Day ${d.day}: ${d.goal}`,box);const l=el("ul","",box);d.tasks.forEach(t=>el("li",t,l))}}
 function render(d,box){box.replaceChildren();el("p",d.message,box);
  d.quiz?.questions.forEach((q,n)=>{el("h3",`${n+1}. ${q.question}`,box);const g=el("div","",box);q.options.forEach((o,i)=>{const b=el("button",o,g,"alt");b.type="button";b.onclick=()=>{[...g.children].forEach((x,j)=>{x.disabled=true;if(j===q.correct_index)x.className="right"});if(i!==q.correct_index)b.className="wrong"}})});
@@ -32,13 +32,12 @@ function render(d,box){box.replaceChildren();el("p",d.message,box);
  if(d.steps)el("small",d.steps.join(" → "),box)}
 async function refresh(){try{const [plans,m]=await Promise.all([api("/plans"),api("/metrics")]);$("plans").replaceChildren();$("stats").replaceChildren();
  plans.slice().reverse().forEach(p=>{const d=el("details","",$("plans"));el("summary",p.topic,d);showPlan(p,d)});if(!plans.length)el("small","No saved plans yet.",$("plans"));
- for(const [k,label] of [["requests","Requests"],["llm_calls","Model calls"],["estimated_tokens","Estimated tokens"],["llm_failures","Failures"],["cache_hits","Cache hits"]])el("div",`${label}: ${Math.round(m[k]||0)}`,$("stats"))}catch(e){$("err").textContent=e.message}}
+ for(const [k,label] of [["requests","Requests"],["llm_calls","Model calls"],["tokens","Tokens"],["estimated_tokens","Estimated tokens"],["llm_failures","Failures"],["cache_hits","Cache hits"]])el("div",`${label}: ${Math.round(m[k]||0)}`,$("stats"))}catch(e){$("err").textContent=e.message}}
 function enter(){$("login").hidden=true;$("app").hidden=false;$("out").hidden=!accounts;$("err").textContent="";refresh()}
 $("login").onsubmit=async e=>{e.preventDefault();try{token=(await api("/auth/"+(e.submitter?.value||"login"),{username:$("u").value,password:$("p").value})).access_token;enter()}catch(x){$("err").textContent=x.message}};
 $("out").onclick=()=>location.reload();
 $("ask").onsubmit=async e=>{e.preventDefault();const q=$("text").value.trim();if(!q)return;const box=el("div","",null,"card");$("results").prepend(box);el("p","Working on it…",box);$("send").disabled=true;
- try{render(await api("/agent",{message:q}),box);$("text").value=""}catch(x){box.replaceChildren();el("p",x.message,box)}$("send").disabled=false;refresh()};
+ try{render(await api("/agent",{message:q}),box);$("text").value=""}catch(x){box.replaceChildren();el("p",x.message,box);if(x.thread){const b=el("button","Resume",box);b.onclick=async()=>{b.disabled=true;try{render(await api(`/resume/${x.thread}`,null,"POST"),box);refresh()}catch(e){el("p",e.message,box);b.disabled=false}}}}$("send").disabled=false;refresh()};
 document.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{$("text").value=b.dataset.q;$("text").focus()});
 api("/config").then(c=>{accounts=c.accounts;accounts?$("login").hidden=false:enter()}).catch(e=>$("err").textContent=e.message);
 </script></body></html>
-
