@@ -10,7 +10,7 @@ sequenceDiagram
     participant R as Retriever
     participant LLM
     User->>API: POST /ask
-    API->>API: Rate limit, API key, input filter
+    API->>API: Rate limit, token or API key, input filter
     alt Cached
         API-->>User: Cached answer
     else Not cached
@@ -28,6 +28,6 @@ sequenceDiagram
     end
 ```
 
-Only successful answers are cached.
+Only successful answers are cached, in memory or in Redis when `REDIS_URL` is set.
 
 [Back to README](../README.md)

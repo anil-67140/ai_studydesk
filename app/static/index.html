@@ -14,14 +14,14 @@ button.right{background:var(--good)}button.wrong{background:var(--bad)}#login{ma
 <form id="login" class="card" hidden><h2>Welcome</h2><input id="u" placeholder="Username (letters, numbers, _ only)" required><input id="p" type="password" placeholder="Password (8+ characters)" minlength="8" required><button value="login">Log in</button><button value="register" class="alt">Create account</button></form>
 <p id="err" style="text-align:center"></p>
 <main id="app" hidden><div>
-<form id="ask" class="card"><textarea id="text" rows="3" placeholder="Ask a science question, or request a quiz or study plan" required></textarea><button id="send">Send</button>
+<form id="ask" class="card"><input id="key" type="password" placeholder="API key (only if the server needs one)"><textarea id="text" rows="3" placeholder="Ask a science question, or request a quiz or study plan" required></textarea><button id="send">Send</button>
 <button type="button" class="alt" data-q="What is photosynthesis?">Ask</button><button type="button" class="alt" data-q="Make a 3 question quiz about cells">Quiz</button><button type="button" class="alt" data-q="Create a 3 day study plan about gravity">Study plan</button></form>
 <div id="results" aria-live="polite"></div></div>
 <aside><section class="card"><h2>Saved plans</h2><div id="plans"></div></section><section class="card"><h2>Usage (this server)</h2><div id="stats"></div></section></aside></main>
 <script>
 const $=i=>document.getElementById(i);let token="",accounts=false;
 function el(tag,text="",parent,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;if(parent)parent.append(e);return e}
-async function api(url,body,method){const r=await fetch(url,{method:method||(body?"POST":"GET"),headers:{"Content-Type":"application/json",...(token&&{Authorization:"Bearer "+token})},body:body&&JSON.stringify(body)});
+async function api(url,body,method){const r=await fetch(url,{method:method||(body?"POST":"GET"),headers:{"Content-Type":"application/json",...(token&&{Authorization:"Bearer "+token}),...($("key").value&&{"X-API-Key":$("key").value})},body:body&&JSON.stringify(body)});
  const d=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(typeof d.detail==="string"?d.detail:"Please check your input ("+r.status+")"),{thread:d.thread_id});return d}
 function showPlan(plan,box){el("h3",plan.topic,box);for(const d of plan.days){el("strong",`Day ${d.day}: ${d.goal}`,box);const l=el("ul","",box);d.tasks.forEach(t=>el("li",t,l))}}
 function render(d,box){box.replaceChildren();el("p",d.message,box);
@@ -32,10 +32,12 @@ function render(d,box){box.replaceChildren();el("p",d.message,box);
  if(d.steps)el("small",d.steps.join(" → "),box)}
 async function refresh(){try{const [plans,m]=await Promise.all([api("/plans"),api("/metrics")]);$("plans").replaceChildren();$("stats").replaceChildren();
  plans.slice().reverse().forEach(p=>{const d=el("details","",$("plans"));el("summary",p.topic,d);showPlan(p,d)});if(!plans.length)el("small","No saved plans yet.",$("plans"));
+ $("err").textContent="";
  for(const [k,label] of [["requests","Requests"],["llm_calls","Model calls"],["tokens","Tokens"],["estimated_tokens","Estimated tokens"],["llm_failures","Failures"],["cache_hits","Cache hits"]])el("div",`${label}: ${Math.round(m[k]||0)}`,$("stats"))}catch(e){$("err").textContent=e.message}}
 function enter(){$("login").hidden=true;$("app").hidden=false;$("out").hidden=!accounts;$("err").textContent="";refresh()}
 $("login").onsubmit=async e=>{e.preventDefault();try{token=(await api("/auth/"+(e.submitter?.value||"login"),{username:$("u").value,password:$("p").value})).access_token;enter()}catch(x){$("err").textContent=x.message}};
 $("out").onclick=()=>location.reload();
+$("key").onchange=()=>refresh();
 $("ask").onsubmit=async e=>{e.preventDefault();const q=$("text").value.trim();if(!q)return;const box=el("div","",null,"card");$("results").prepend(box);el("p","Working on it…",box);$("send").disabled=true;
  try{render(await api("/agent",{message:q}),box);$("text").value=""}catch(x){box.replaceChildren();el("p",x.message,box);if(x.thread){const b=el("button","Resume",box);b.onclick=async()=>{b.disabled=true;try{render(await api(`/resume/${x.thread}`,null,"POST"),box);refresh()}catch(e){el("p",e.message,box);b.disabled=false}}}}$("send").disabled=false;refresh()};
 document.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{$("text").value=b.dataset.q;$("text").focus()});

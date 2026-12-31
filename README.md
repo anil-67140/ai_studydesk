@@ -16,7 +16,7 @@ A study assistant that answers science questions with sources, makes multiple ch
 - **Model fallback:** Gemini for chat, with Groq as an optional backup
 - **API protections:** API key or login, rate limit, input filter and response cache (optionally in Redis)
 - **Interfaces:** web page, REST API with streaming, and an MCP server
-- **Engineering:** 42 tests that need no API key, CI, Docker, Render blueprint and optional Langfuse tracing
+- **Engineering:** 43 tests that need no API key, CI, Docker, Render blueprint and optional Langfuse tracing
 
 ## Agent workflow
 
@@ -24,7 +24,8 @@ A study assistant that answers science questions with sources, makes multiple ch
 flowchart LR
   P[Planner + memory] --> R[Parallel retrieval] --> S[Specialist] --> C[Checker]
   C -- retry once --> S
-  C -- study plan --> A{Human approval} --> D[(Saved per user)]
+  C -- answer or quiz --> O[Result]
+  C -- study plan --> A{Approval if enabled} --> D[(Saved per user)]
 ```
 
 Optional settings: `DATABASE_URL` (memory, private plans), `JWT_SECRET` (accounts via `/auth/register` and `/auth/login`), `REDIS_URL` (shared cache and rate limit), `APPROVE_PLANS=true` (approve with `POST /approvals/{thread_id}`). Checkpoints are stored in SQLite. Token counts in `/metrics` are estimates. The web page supports login, quizzes, plan approval, saved plans and usage counts.
@@ -89,6 +90,7 @@ uvicorn app.main:create_app --factory     # open http://127.0.0.1:8000
 | GET | `/plans` | Saved study plans |
 | POST | `/auth/register`, `/auth/login` | Accounts (when `JWT_SECRET` is set) |
 | POST | `/approvals/{thread_id}` | Approve or reject saving a plan |
+| POST | `/resume/{thread_id}` | Continue a failed run |
 | GET | `/config` | Whether accounts are on |
 | GET | `/metrics` | Request counters |
 | GET | `/health` | Status and passage count |
@@ -108,17 +110,17 @@ Results are saved in `eval_report.json` and `eval_report_v2.json`. Stop the API 
 
 ### Results
 
-| Metric | Score |
-|---|---|
-| Recall@4 | 0.85 |
-| Precision@4 | 0.34 |
-| NDCG@4 | 0.72 |
-| MRR | 0.72 |
-| Faithfulness (LLM judge) | 1.00 |
-| Citation accuracy | 1.00 |
-| Tool choice accuracy | 1.00 |
+| Metric | Score | Cases |
+|---|---|---|
+| Recall@4 | 0.85 | 8 |
+| Precision@4 | 0.34 | 8 |
+| NDCG@4 | 0.72 | 8 |
+| MRR | 0.72 | 8 |
+| Faithfulness (LLM judge) | 1.00 | 3 |
+| Citation accuracy | 1.00 | up to 3 |
+| Tool choice accuracy | 1.00 | 3 |
 
-Measured on 8 hand-written retrieval questions. Relevance is decided by keyword matching. Answer checks cover only a few cases and tool choice covers 3, so treat these scores as indicative.
+The questions are hand-written and relevance is decided by keyword matching. The samples are very small, so treat these scores as indicative.
 
 On SciQ questions, all search methods scored 1.0 for hit@4 and MRR. Those questions were written from the indexed passages, so that result is optimistic.
 
@@ -139,15 +141,23 @@ Local Qdrant storage allows one process at a time. Stop the API first, or set `Q
 ```
 app/
   main.py          API
+  factory.py       wires the services together
+  config.py        settings
+  schemas.py       input and output models
   agents.py        LangGraph workflow
   rag.py           cited answering
   retrieval.py     hybrid search
   llm.py           Gemini and Groq clients
   reliability.py   fallback, cache, rate limit, metrics
   guard.py         input filter
-  tools.py         study plan storage
+  tools.py         study plans in a JSON file
+  store.py         users, plans and memory in SQL
+  shared.py        Redis cache and rate limiter
+  meter.py         token, cost and call limits
+  tracing.py       Langfuse tracing
   static/          web page
 scripts/           ingestion and evaluation
+eval/              evaluation questions
 tests/             test suite
 mcp_server.py      MCP tools
 docs/              diagrams
